@@ -1,9 +1,9 @@
 # omarchy-gitea configuration, sourced as shell. Defaults live in the script;
 # anything set here wins.
 
-# The shop Gitea's origin: the forge on the tailnet, by address because that
-# is the server's own ROOT_URL, so every link it hands back matches.
-GITEA_URL="http://100.64.0.1:3000"
+# The shop Gitea's origin: the forge on server-1, by the server's own ROOT_URL,
+# so every link it hands back matches. The name resolves on the tailnet only.
+GITEA_URL="https://forge.nmc-mfg.com"
 
 # Read token: the tracker's own, scoped read:repository + read:user +
 # read:organization (without the last, org repo listing fails). The server
