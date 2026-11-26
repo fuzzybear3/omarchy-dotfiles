@@ -195,7 +195,7 @@ Item {
   }
 
   function heroMeta() {
-    if (!hasToken) return "No token — expected at ~/.config/gitea-mcp/token"
+    if (!hasToken) return "Not configured — set GITEA_URL and GITEA_TOKEN_FILE in ~/.config/gitea/config"
     if (!reachable) return "Unreachable — last known state"
     var parts = []
     if (report) parts.push(report.repos.length + " repos")

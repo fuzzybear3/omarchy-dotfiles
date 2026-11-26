@@ -138,7 +138,7 @@ Ui.Panel {
       return parts.length > 0 ? parts.join("  ") : "\uf418"
     }
     tooltipText: {
-      if (!root.hasToken) return "Gitea — no token (expected at ~/.config/gitea-mcp/token)"
+      if (!root.hasToken) return "Gitea — not configured (~/.config/gitea/config)"
       if (!root.reachable) return "Gitea unreachable — showing the last known state"
       let lines = []
       if (root.failed > 0) lines.push("Failing: " + root.failedRepos.join(", "))
@@ -443,7 +443,7 @@ Ui.Panel {
             visible: root.report === null
             text: root.loading ? "Fetching from Gitea…"
               : !root.svc ? "Tracker service not mounted"
-              : root.hasToken ? "Gitea is unreachable" : "No token"
+              : root.hasToken ? "Gitea is unreachable" : "Not configured"
             color: root.muted
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
