@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "steveng.span-background",
+  "name": "Span background",
+  "version": "1.0.0",
+  "author": "Steven Guido",
+  "description": "Spreads a wallpaper named <name>-span<N>.<ext>, N pictures side by side, across N screens from left to right; a lone screen shows the first picture. Covers Omarchy's own background only while such a wallpaper is set",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "SpanBackground.qml"
+  }
+}
