@@ -120,12 +120,20 @@ path = ".config/chromium-flags.conf"
 note = "Omarchy defaults + --enable-wayland-ime so fcitx5 works in Chromium/Electron"
 
 [[config]]
+path = ".local/bin/agent-statusline"
+note = "Shared status line for Claude Code and Antigravity CLI (p10k snazzy palette): account, cwd/git, context size, 5h usage, cost, model"
+
+[[config]]
 path = ".claude/statusline.sh"
-note = "Claude Code status line (p10k snazzy palette); wired up via statusLine in settings.json"
+note = "Symlink to .local/bin/agent-statusline; wired up via statusLine in settings.json"
 
 [[config]]
 path = ".claude/settings.json"
 note = "Claude Code settings: statusLine, model, fullscreen TUI, herdr SessionStart hook (the hook script at .claude/hooks/herdr-agent-state.sh is herdr-managed: `herdr integration install claude`); Claude Code itself edits this at runtime"
+
+[[config]]
+path = ".gemini/antigravity-cli/statusline.sh"
+note = "Symlink to .local/bin/agent-statusline; activate in agy with `/statusline ~/.gemini/antigravity-cli/statusline.sh`"
 
 [[config]]
 path = ".config/omarchy/plugins/steveng.span-background"
