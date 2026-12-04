@@ -52,6 +52,30 @@ path = ".local/bin/omarchy-gitea"
 note = "Gitea tracker: Actions status for the bar widget, failure/merge notifications. Self-contained curl+jq client of the shop Gitea"
 
 [[config]]
+path = ".local/bin/gitea-merge"
+note = "Lands finished agent PRs (Claude Code and Antigravity) on the shop Gitea: each run updates the oldest ready PR from main or squash-merges it once green, only when some commit names an agent (Agent trailer, or a Claude/Gemini Co-Authored-By line; a PR naming none is left to merge by hand), and never touches WIP, stacked or other people's PRs. One job, no arguments; curl+jq. Tested against a fake Gitea by tests/test_gitea_merge.py"
+
+[[config]]
+path = ".local/bin/gitea-ci-notify"
+note = "Notifies the owning agent session (Claude Code or Antigravity; the newest commit's Agent-Terminal trailer, merges included) via hc send when CI fails on an open PR, posting one deduped PR comment with failed contexts and job log tails; falls back to notify-send when the owner is unknown or not a live agent terminal. No local state; curl+jq. Tested by tests/test_gitea_ci_notify.py"
+
+[[config]]
+path = ".config/systemd/user/gitea-ci-notify.service"
+note = "User oneshot service running gitea-ci-notify"
+
+[[config]]
+path = ".config/systemd/user/gitea-ci-notify.timer"
+note = "User timer running gitea-ci-notify every 5 minutes (enable with `systemctl --user enable --now gitea-ci-notify.timer`)"
+
+[[config]]
+path = ".config/git/hooks/prepare-commit-msg"
+note = "Git prepare-commit-msg hook that stamps commits made from Claude Code or Antigravity herdr terminals with Agent, Agent-Terminal, and Agent-Session trailers"
+
+[[config]]
+path = ".config/git/server-systems-hooks.conf"
+note = "Git config snippet setting core.hooksPath = ~/.config/git/hooks for ~/Work/server-systems/ and its worktrees. Pulled in by an includeIf gitdir block in ~/.config/git/config, which is NOT managed (it holds the user identity); add that block by hand on a new machine"
+
+[[config]]
 path = ".config/gitea/config"
 note = "Gitea origin (GITEA_URL) and tracker overrides. The token is the gitea-mcp one at ~/.config/gitea-mcp/token, deliberately NOT managed"
 

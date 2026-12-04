@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# gitea-ci-notify — notify the agent session (Claude Code or Antigravity)
+# that owns an open PR when CI fails on its head commit.
+# One job, no arguments, safe to run any time, no local state: the PR comment
+# carrying <!-- gitea-ci-notify sha=<head> --> is the dedupe record.
+#
+# A PR is checked when ALL of these hold (same PR rules as gitea-merge):
+#   - not WIP: Gitea's draft flag is off and the title has no WIP prefix
+#   - based on the repo's default branch
+#   - opened by the write token's own user (GET /user)
+#
+# When the head commit's combined status is failure or error and no comment
+# already carries the marker for that head SHA:
+#   1. Posts one PR comment with the failed contexts, links, last ~40 lines of
+#      each failed Actions job's log in <details>, and the dedupe marker.
+#   2. Reads Agent-Terminal from the newest commit that has one (Gitea lists a
+#      PR's commits newest first), merge commits included: an agent's own
+#      merges are stamped, Gitea's "update branch" merges carry nothing and
+#      are skipped.
+#   3. Resolves <host>/<tN> to bare <tN> on $(hostname) or <host>/<tN> remotely.
+#   4. Delivers via `hc send` ONLY when `hc get <addr> --json` reports a live
+#      claude-code or antigravity session (never a shell: hc send presses Enter).
+#   5. Otherwise sends a critical desktop notification (`notify-send`) with the
+#      PR URL and owner if known.
+#
+# Exit codes: 0 the run finished; 1 Gitea refused a write (comment);
+# 2 Gitea unreachable or a read failed; 3 not configured.
+set -euo pipefail
+shopt -s inherit_errexit
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gitea/config"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/gitea-ci-notify.lock"
+
+GITEA_URL=""
+GITEA_MERGE_TOKEN_FILE=""
+GITEA_MERGE_REPOS=""
+# shellcheck source=/dev/null
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+GITEA_URL="${GITEA_URL%/}"
+
+STATUS=0
+die() { echo "gitea-ci-notify: $2" >&2; exit "$1"; }
+say() { printf '  %-6s %s\n' "$1" "$2"; }
+
+# The header reaches curl through a pipe (-H @file), so the token is never
+# on a command line, where any local process could read it.
+auth() { printf 'Authorization: token %s\n' "$(tr -d '[:space:]' < "$GITEA_MERGE_TOKEN_FILE")"; }
+
+# call METHOD PATH [JSON]: sets CODE and BODY; fails only when there is no
+# HTTP answer at all.
+call() {
+    local out data=()
+    [ -z "${3:-}" ] || data=(-H 'Content-Type: application/json' --data-binary "$3")
+    out=$(curl -sS -m 30 -X "$1" -H @<(auth) "${data[@]}" -w '\n%{http_code}' \
+        "$GITEA_URL/api/v1$2") || return 1
+    CODE=${out##*$'\n'}
+    BODY=${out%$'\n'*}
+}
+
+reason() { jq -r '.message // empty' <<<"$BODY" 2>/dev/null || true; }
+
+# get PATH: a read that must succeed; sets BODY to its JSON.
+get() {
+    call GET "$1" || die 2 "$GITEA_URL unreachable"
+    case $CODE in
+        2??) jq -e . >/dev/null 2>&1 <<<"$BODY" || die 2 "GET $1: not JSON" ;;
+        *) die 2 "GET $1: HTTP $CODE $(reason)" ;;
+    esac
+}
+
+# pages PATH: every item of a paged list, into LIST.
+pages() {
+    local page=1 sep='?'
+    case $1 in *\?*) sep='&' ;; esac
+    LIST='[]'
+    while :; do
+        get "$1${sep}limit=50&page=$page"
+        [ "$(jq length <<<"$BODY")" -gt 0 ] || break
+        LIST=$(printf '%s\n%s\n' "$LIST" "$BODY" | jq -cs add)
+        page=$((page + 1))
+    done
+}
+
+JQ_ELIGIBLE='
+def wip: .draft or (.title | test("^\\s*\\[?wip\\b"; "i"));
+[.[] | select((wip | not) and .base.ref == $base and .user.login == $me)]
+| sort_by(.number) | .[] | @json'
+
+JQ_FAILED_STATUSES='
+[(.statuses // [])[] | select((.status // .state // "") | . == "failure" or . == "error")]'
+
+JQ_OWNER='
+first(.[] | .commit.message // "" | split("\n") | map(rtrimstr("\r"))
+      | [.[] | try capture("^agent-terminal:\\s*(?<v>\\S+)\\s*$"; "i").v catch empty]
+      | last // empty)'
+
+build_comment() {
+    local repo=$1 head=$2 status_json=$3 marker=$4
+    local failed_json context_md run_ids run_id jobs_json job_id job_name log_tail details=""
+
+    failed_json=$(jq -c "$JQ_FAILED_STATUSES" <<<"$status_json")
+    context_md=$(jq -r --arg url "$GITEA_URL" '
+        .[] | (.target_url // "") as $t
+        | (if ($t | startswith("/")) then ($url + $t) else $t end) as $link
+        | if $link != "" then "- [`\(.context)`](\($link))"
+          else "- `\(.context)`" end
+    ' <<<"$failed_json")
+
+    run_ids=$(jq -r '
+        [.[] | (.target_url // "")
+         | try capture("/actions/runs/(?<id>[0-9]+)").id catch empty]
+        | unique | .[]
+    ' <<<"$failed_json")
+
+    for run_id in $run_ids; do
+        call GET "/repos/$repo/actions/runs/$run_id/jobs" || continue
+        case $CODE in
+            2??) jq -e . >/dev/null 2>&1 <<<"$BODY" || continue ;;
+            *) continue ;;
+        esac
+        jobs_json=$BODY
+        while IFS=$'\t' read -r job_id job_name; do
+            [ -n "$job_id" ] || continue
+            call GET "/repos/$repo/actions/jobs/$job_id/logs" || continue
+            case $CODE in
+                2??) ;;
+                *) continue ;;
+            esac
+            log_tail=$(printf '%s' "$BODY" | tr -d '\r' | tail -n 40)
+            [ -n "$log_tail" ] || continue
+            details+=$'\n'"<details>"$'\n'
+            details+="<summary>Log tail: ${job_name} (job #${job_id})</summary>"$'\n\n'
+            details+='~~~~'$'\n'"${log_tail}"$'\n''~~~~'$'\n'
+            details+="</details>"$'\n'
+        done < <(jq -r '
+            (.jobs // [])[]
+            | select((.conclusion // "") | . == "failure" or . == "error" or . == "timed_out")
+            | [(.id | tostring), (.name // "job")] | @tsv
+        ' <<<"$jobs_json")
+    done
+
+    printf 'CI failed on commit `%s`.\n' "${head:0:8}"
+    if [ -n "$context_md" ]; then
+        printf '\nFailed checks:\n%s\n' "$context_md"
+    fi
+    if [ -n "$details" ]; then
+        printf '%s' "$details"
+    fi
+    printf '\n%s\n' "$marker"
+}
+
+toast() {
+    local repo=$1 n=$2 head=$3 contexts=$4 pr_url=$5 why=$6
+    local body
+    body="${contexts} (${head:0:8}) — ${why}"$'\n'"${pr_url}"
+    notify-send -u critical -a Gitea "CI failed: $repo#$n" "$body" 2>/dev/null || true
+}
+
+deliver() {
+    local repo=$1 n=$2 head=$3 contexts=$4 pr_url=$5 owner=$6
+    local owner_host owner_term addr hc_json state agent fg msg why=""
+
+    if [ -z "$owner" ]; then
+        why="no Agent-Terminal trailer"
+        toast "$repo" "$n" "$head" "$contexts" "$pr_url" "$why"
+        say "#$n" "toasted ($why) for ${head:0:8} ($contexts)"
+        return 0
+    fi
+
+    case "$owner" in
+        */*)
+            owner_host=${owner%%/*}
+            owner_term=${owner#*/}
+            ;;
+        *)
+            owner_host=""
+            owner_term=""
+            ;;
+    esac
+
+    if [ -z "$owner_host" ] || [ -z "$owner_term" ]; then
+        why="malformed owner $owner"
+        toast "$repo" "$n" "$head" "$contexts" "$pr_url" "$why"
+        say "#$n" "toasted ($why) for ${head:0:8} ($contexts)"
+        return 0
+    fi
+
+    if [ "$owner_host" = "$ME_HOST" ]; then
+        addr="$owner_term"
+    else
+        addr="$owner_host/$owner_term"
+    fi
+
+    if ! command -v hc >/dev/null 2>&1; then
+        why="hc not found (owner $owner)"
+        toast "$repo" "$n" "$head" "$contexts" "$pr_url" "$why"
+        say "#$n" "toasted ($why) for ${head:0:8} ($contexts)"
+        return 0
+    fi
+
+    hc_json=$(hc get "$addr" --json 2>/dev/null) || hc_json=""
+    if [ -z "$hc_json" ] || ! jq -e . >/dev/null 2>&1 <<<"$hc_json"; then
+        why="owner $owner unreachable"
+        toast "$repo" "$n" "$head" "$contexts" "$pr_url" "$why"
+        say "#$n" "toasted ($why) for ${head:0:8} ($contexts)"
+        return 0
+    fi
+
+    state=$(jq -r '.state // empty' <<<"$hc_json")
+    agent=$(jq -r '.agent // .status.app // empty' <<<"$hc_json")
+    fg=$(jq -r '.foreground.name // empty' <<<"$hc_json")
+
+    # SAFETY: hc send presses Enter, so never send unless the terminal is live
+    # and running claude-code or antigravity (never a shell).
+    local safe=0
+    if [ "$state" = live ]; then
+        case "$agent" in
+            claude-code | antigravity)
+                case "$fg" in
+                    bash | sh | zsh | fish | dash) ;;
+                    *) safe=1 ;;
+                esac
+                ;;
+        esac
+    fi
+
+    if [ "$safe" -eq 1 ]; then
+        msg="gitea-ci-notify: CI failed on your PR $repo#$n at ${head:0:8} ($contexts): $pr_url. Log tail is in the PR comment."
+        if hc send "$addr" "$msg" >/dev/null 2>&1; then
+            say "#$n" "notified $addr ($agent) for ${head:0:8} ($contexts)"
+            return 0
+        fi
+        why="hc send to $addr failed (owner $owner)"
+    elif [ "$state" != live ]; then
+        why="owner $owner is ${state:-gone}"
+    else
+        why="owner $owner is ${agent:-${fg:-not an agent}}"
+    fi
+
+    toast "$repo" "$n" "$head" "$contexts" "$pr_url" "$why"
+    say "#$n" "toasted ($why) for ${head:0:8} ($contexts)"
+}
+
+check_repo() {
+    local repo=$1 base pulls pr_json n head pr_url status_json ci marker already
+    local contexts comment_body payload owner
+
+    get "/repos/$repo"
+    base=$(jq -r .default_branch <<<"$BODY")
+    pages "/repos/$repo/pulls?state=open"
+    pulls=$LIST
+
+    while IFS= read -r pr_json; do
+        [ -n "$pr_json" ] || continue
+        n=$(jq -r .number <<<"$pr_json")
+        head=$(jq -r .head.sha <<<"$pr_json")
+        pr_url=$(jq -r --arg fb "$GITEA_URL/$repo/pulls/$n" '.html_url // $fb' <<<"$pr_json")
+
+        get "/repos/$repo/commits/$head/status"
+        status_json=$BODY
+        ci=$(jq -r 'if (.total_count // 0) == 0 then "none" else (.state // "none") end' <<<"$status_json")
+        case $ci in
+            failure | error) ;;
+            *) continue ;;
+        esac
+
+        marker="<!-- gitea-ci-notify sha=$head -->"
+        pages "/repos/$repo/issues/$n/comments"
+        already=$(jq -r --arg m "$marker" 'any(.[]; (.body // "") | contains($m))' <<<"$LIST")
+        [ "$already" != true ] || continue
+
+        contexts=$(jq -r "$JQ_FAILED_STATUSES"' | [.[].context] | unique | join(", ")' <<<"$status_json")
+        [ -n "$contexts" ] || contexts="CI"
+
+        comment_body=$(build_comment "$repo" "$head" "$status_json" "$marker")
+        payload=$(jq -cn --arg b "$comment_body" '{body: $b}')
+        call POST "/repos/$repo/issues/$n/comments" "$payload" || die 2 "$GITEA_URL unreachable"
+        case $CODE in
+            2??) ;;
+            *) say "#$n" "Gitea refused the comment: HTTP $CODE $(reason)"; STATUS=1; continue ;;
+        esac
+
+        pages "/repos/$repo/pulls/$n/commits?verification=false&files=false"
+        owner=$(jq -r "$JQ_OWNER" <<<"$LIST")
+        deliver "$repo" "$n" "$head" "$contexts" "$pr_url" "$owner"
+    done < <(jq -r --arg base "$base" --arg me "$ME" "$JQ_ELIGIBLE" <<<"$pulls")
+}
+
+[ -n "$GITEA_URL" ] && [ -s "$GITEA_MERGE_TOKEN_FILE" ] && [ -n "$GITEA_MERGE_REPOS" ] \
+    || die 3 "set GITEA_URL, GITEA_MERGE_TOKEN_FILE and GITEA_MERGE_REPOS in $CONFIG_FILE"
+
+exec 9>>"$LOCK_FILE"
+flock -w 300 9 || die 2 "another gitea-ci-notify run held the lock for 5 minutes"
+
+ME_HOST=$(hostname)
+get /user
+ME=$(jq -r .login <<<"$BODY")
+for repo in $GITEA_MERGE_REPOS; do
+    check_repo "$repo"
+done
+exit "$STATUS"

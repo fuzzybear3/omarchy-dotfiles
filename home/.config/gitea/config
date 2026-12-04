@@ -1,5 +1,5 @@
-# omarchy-gitea configuration, sourced as shell. Defaults live in the script;
-# anything set here wins.
+# omarchy-gitea and gitea-merge configuration, sourced as shell. Defaults
+# live in the scripts; anything set here wins.
 
 # The shop Gitea's origin: the forge on server-1, by the server's own ROOT_URL,
 # so every link it hands back matches. The name resolves on the tailnet only.
@@ -17,3 +17,13 @@ GITEA_TOKEN_FILE="$HOME/.config/gitea-mcp/token-dev-box-0-readonly"
 # The monorepo. Listed first everywhere; the panel opens focused on its
 # current run unless another repo is in flight or failing.
 GITEA_PRIMARY="nmc/server-systems"
+
+# gitea-merge, the one writer: the path of the write token (user
+# stevenguido), never the token itself. Only gitea-merge reads this key and
+# it never reads GITEA_TOKEN_FILE, so the bar keeps holding the read token.
+GITEA_MERGE_TOKEN_FILE="$HOME/.config/gitea-mcp/token-dev-box-0"
+
+# The repos gitea-merge lands Claude's PRs in. Explicit, unlike the
+# tracker's discovery: a tool that merges names where. Not
+# h-akiyama/factory-auto-reports, which has no PRs and no PR CI.
+GITEA_MERGE_REPOS="nmc/server-systems"

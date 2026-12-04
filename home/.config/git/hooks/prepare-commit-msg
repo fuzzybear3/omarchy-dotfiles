@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# prepare-commit-msg — stamp commits made by Claude Code or Antigravity with
+# ownership trailers so gitea-merge and gitea-ci-notify know which agent and
+# herdr terminal produced them. Runs on prepare-commit-msg (not commit-msg) so
+# --no-verify cannot skip it. Never fails the commit: always exits 0.
+#
+# Trailers added (or replaced on amend):
+#   Agent: claude-code | antigravity
+#   Agent-Terminal: <hostname>/<HC_TERMINAL_ID>
+#   Agent-Session: <id>   (when CLAUDE_CODE_SESSION_ID or ANTIGRAVITY_CONVERSATION_ID is set)
+
+msg_file="${1:-}"
+[ -f "$msg_file" ] || exit 0
+[ -n "${HC_TERMINAL_ID:-}" ] || exit 0
+command -v hc >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || exit 0
+
+info=$(hc get "$HC_TERMINAL_ID" --json 2>/dev/null) || exit 0
+# `hc ls --json` synthesizes .agent; `hc get --json` puts the app under .status.app.
+agent=$(jq -r '.agent // .status.app // empty' <<<"$info" 2>/dev/null) || exit 0
+case "$agent" in
+    claude-code | antigravity) ;;
+    *) exit 0 ;;
+esac
+
+host=$(hostname 2>/dev/null) || exit 0
+[ -n "$host" ] || exit 0
+
+session=""
+case "$agent" in
+    claude-code) session="${CLAUDE_CODE_SESSION_ID:-}" ;;
+    antigravity) session="${ANTIGRAVITY_CONVERSATION_ID:-}" ;;
+esac
+
+# git interpret-trailers --if-exists replace matches trailer keys by prefix, so
+# "Agent" collides with "Agent-Terminal" and "Agent-Session" (deleting the wrong
+# trailer on amend). Strip existing Agent* trailers from the commit's trailer
+# block first, then add the fresh set via git interpret-trailers.
+tmpf=$(mktemp "${msg_file}.XXXXXX" 2>/dev/null) || exit 0
+if awk '
+{ lines[NR] = $0 }
+END {
+    cut = NR + 1
+    for (i = 1; i <= NR; i++) {
+        if (lines[i] ~ /^# -+ >8 -+$/) { cut = i; break }
+    }
+    end = cut - 1
+    while (end > 0 && (lines[end] ~ /^[[:space:]]*$/ || lines[end] ~ /^#/)) end--
+    start = end
+    while (start > 1 && lines[start - 1] !~ /^[[:space:]]*$/) start--
+    if (start > 1 && end >= start) {
+        for (i = start; i <= end; i++) {
+            if (lines[i] ~ /^[Aa][Gg][Ee][Nn][Tt](-[Tt][Ee][Rr][Mm][Ii][Nn][Aa][Ll]|-[Ss][Ee][Ss][Ss][Ii][Oo][Nn])?:[[:space:]]*/) {
+                drop[i] = 1
+            }
+        }
+    }
+    for (i = 1; i <= NR; i++) {
+        if (!(i in drop)) print lines[i]
+    }
+}' "$msg_file" > "$tmpf" 2>/dev/null; then
+    mv "$tmpf" "$msg_file" 2>/dev/null || rm -f "$tmpf"
+else
+    rm -f "$tmpf"
+fi
+
+args=(--in-place --if-exists add
+    --trailer "Agent: $agent"
+    --trailer "Agent-Terminal: $host/$HC_TERMINAL_ID")
+[ -n "$session" ] && args+=(--trailer "Agent-Session: $session")
+git interpret-trailers "${args[@]}" "$msg_file" 2>/dev/null || true
+exit 0

@@ -1,0 +1,207 @@
+#!/usr/bin/env bash
+# gitea-merge — lands finished agent pull requests (Claude Code and
+# Antigravity) on the shop Gitea.
+# One job, no arguments: run it any time. Each run takes at most ONE step
+# per repo, the next one toward merging the oldest PR that can move, and
+# prints what it did and what is blocked. With nothing to do it changes
+# nothing. curl + jq against the HTTP API, like omarchy-gitea beside it.
+#
+# A PR is touched only when ALL of these hold, rechecked on every run:
+#   - not WIP: Gitea's draft flag is off and the title has no WIP prefix
+#   - based on the repo's default branch (a stacked PR waits for its base)
+#   - opened by the merge token's own user (never k-tsuji's or anyone else's,
+#     even when an agent wrote them)
+#   - some commit on it names an agent: an "Agent: claude-code" /
+#     "Agent: antigravity" trailer (from the prepare-commit-msg hook) or a
+#     "Co-Authored-By: Claude ..." / "Co-Authored-By: Gemini ..." line
+#     (commits made before the hook). A PR that names no agent at all is left
+#     to be merged by hand. Unstamped commits beside an agent's are fine: the
+#     trailers say whom gitea-ci-notify tells about a failure, not who may
+#     merge.
+#
+# Then, oldest PR first:
+#   conflicts with base  reported and passed over (its session resolves it)
+#   CI failed on head    reported and passed over (its session fixes it)
+#   behind base          Gitea updates the branch by merging base into it
+#                        (never a rebase or force-push); the run stops here
+#   CI pending           the run stops here and waits for it
+#   CI green, up to date squash-merged as "<title> (#N)", with head_commit_id
+#                        so Gitea refuses if the branch moved since the
+#                        checks; the run stops here, as the merge leaves
+#                        every other PR behind base
+# Stopping at the first PR that moves or waits makes a queue: one branch at
+# a time runs CI toward a merge, so no CI run is spent on a branch that the
+# merge ahead of it is about to outdate.
+#
+# Exit codes: 0 the run finished (blocked PRs are reported, not errors);
+# 1 Gitea refused a write that the checks above had passed (its message is
+# in the report; a rerun is safe); 2 Gitea unreachable or a read failed;
+# 3 not configured (GITEA_URL, GITEA_MERGE_TOKEN_FILE, GITEA_MERGE_REPOS).
+set -euo pipefail
+shopt -s inherit_errexit
+
+CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/gitea/config"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/gitea-merge.lock"
+
+# ~/.config/gitea/config, shared with omarchy-gitea. This tool reads only
+# the merge keys: its token is never the tracker's, nor the other way round.
+GITEA_URL=""
+GITEA_MERGE_TOKEN_FILE=""
+GITEA_MERGE_REPOS=""
+# shellcheck source=/dev/null
+[ -f "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+GITEA_URL="${GITEA_URL%/}"
+
+STATUS=0
+die() { echo "gitea-merge: $2" >&2; exit "$1"; }
+say() { printf '  %-6s %s\n' "$1" "$2"; }
+
+# The header reaches curl through a pipe (-H @file), so the token is never
+# on a command line, where any local process could read it.
+auth() { printf 'Authorization: token %s\n' "$(tr -d '[:space:]' < "$GITEA_MERGE_TOKEN_FILE")"; }
+
+# call METHOD PATH [JSON]: sets CODE and BODY; fails only when there is no
+# HTTP answer at all.
+call() {
+    local out data=()
+    [ -z "${3:-}" ] || data=(-H 'Content-Type: application/json' --data-binary "$3")
+    out=$(curl -sS -m 30 -X "$1" -H @<(auth) "${data[@]}" -w '\n%{http_code}' \
+        "$GITEA_URL/api/v1$2") || return 1
+    CODE=${out##*$'\n'}
+    BODY=${out%$'\n'*}
+}
+
+reason() { jq -r '.message // empty' <<<"$BODY" 2>/dev/null || true; }
+
+# get PATH: a read that must succeed; sets BODY to its JSON.
+get() {
+    call GET "$1" || die 2 "$GITEA_URL unreachable"
+    case $CODE in
+        2??) jq -e . >/dev/null 2>&1 <<<"$BODY" || die 2 "GET $1: not JSON" ;;
+        *) die 2 "GET $1: HTTP $CODE $(reason)" ;;
+    esac
+}
+
+# pages PATH: every item of a paged list, into LIST. Pages until an empty
+# one rather than trusting a page size, which the server may cap below the
+# limit asked for: a commit missed here would be a commit never checked.
+pages() {
+    local page=1 sep='?'
+    case $1 in *\?*) sep='&' ;; esac
+    LIST='[]'
+    while :; do
+        get "$1${sep}limit=50&page=$page"
+        [ "$(jq length <<<"$BODY")" -gt 0 ] || break
+        LIST=$(printf '%s\n%s\n' "$LIST" "$BODY" | jq -cs add)
+        page=$((page + 1))
+    done
+}
+
+JQ_WIP='def wip: .draft or (.title | test("^\\s*\\[?wip\\b"; "i"));'
+
+# Why a PR (an object from /pulls) is not this tool's to touch; empty if it is.
+JQ_PR=$JQ_WIP'
+if wip then "WIP"
+elif .base.ref != $base then "based on \(.base.ref), not \($base)"
+elif .user.login != $me then "opened by \(.user.login), not \($me)"
+else empty end'
+
+# Why a PR's commits (from /pulls/N/commits) leave it alone; empty if not.
+JQ_COMMITS='def names_agent: split("\n") | map(rtrimstr("\r"))
+    | any(.[]; test("^agent:\\s*(claude-code|antigravity)\\s*$"; "i")
+               or test("^co-authored-by:\\s*(claude|gemini)\\b"; "i"));
+if all(.[]; .sha != $head) then "its head moved while it was being checked"
+elif all(.[]; (.parents | length) >= 2) then "no commits of its own"
+elif any(.[]; .commit.message | names_agent) | not then "no commit names an agent; merge it by hand"
+else empty end'
+
+# The squash body: agent and co-author trailers of the PR's own commits, so
+# main keeps attribution after squashing.
+JQ_TRAILERS='[.[] | select((.parents | length) < 2) | .commit.message
+    | split("\n")[] | rtrimstr("\r") | select(test("^(co-authored-by|agent):"; "i"))]
+    | unique | join("\n")'
+
+converge() {
+    local repo=$1 base base_sha pulls queue n="" pr head why ci title message payload rest
+    get "/repos/$repo"
+    base=$(jq -r .default_branch <<<"$BODY")
+    echo "$repo (into $base)"
+    pages "/repos/$repo/pulls?state=open"
+    pulls=$LIST
+    say "" "$(jq "$JQ_WIP"'[.[] | select(wip)] | length' <<<"$pulls") WIP passed over"
+    queue=$(jq -r "$JQ_WIP"'[.[] | select(wip | not) | .number] | sort | .[]' <<<"$pulls")
+    [ -n "$queue" ] || { say "" "nothing to merge"; return 0; }
+
+    for n in $queue; do
+        # Every check reads this one fresh copy; the head SHA taken here is
+        # the one the merge is pinned to, and the commits must contain it.
+        get "/repos/$repo/pulls/$n"
+        pr=$BODY
+        why=$(jq -r --arg base "$base" --arg me "$ME" "$JQ_PR" <<<"$pr")
+        [ -z "$why" ] || { say "#$n" "passed over: $why"; continue; }
+        head=$(jq -r .head.sha <<<"$pr")
+        pages "/repos/$repo/pulls/$n/commits?verification=false&files=false"
+        why=$(jq -r --arg head "$head" "$JQ_COMMITS" <<<"$LIST")
+        [ -z "$why" ] || { say "#$n" "passed over: $why"; continue; }
+        message=$(jq -r "$JQ_TRAILERS" <<<"$LIST")
+
+        if [ "$(jq -r .mergeable <<<"$pr")" != true ]; then
+            say "#$n" "blocked: Gitea cannot merge it into $base (a conflict, or still checking); its session merges $base and resolves"
+            continue
+        fi
+        get "/repos/$repo/commits/$head/status"
+        ci=$(jq -r 'if (.total_count // 0) == 0 then "none" else .state end' <<<"$BODY")
+        case $ci in
+            success | pending | none) ;;
+            *) say "#$n" "blocked: CI $ci on ${head:0:8}; its session fixes it"; continue ;;
+        esac
+
+        base_sha=$(jq -r .base.sha <<<"$pr")
+        if [ "$(jq -r .merge_base <<<"$pr")" != "$base_sha" ]; then
+            call POST "/repos/$repo/pulls/$n/update?style=merge" || die 2 "$GITEA_URL unreachable"
+            case $CODE in
+                2??) say "#$n" "updated: Gitea merged $base (${base_sha:0:8}) into it; it merges on a later run once CI is green" ;;
+                409) say "#$n" "blocked: conflicts with $base (Gitea refused the update); its session merges $base and resolves"
+                     continue ;;
+                *) say "#$n" "Gitea refused the update: HTTP $CODE $(reason)"; STATUS=1 ;;
+            esac
+            break
+        fi
+
+        if [ "$ci" != success ]; then
+            say "#$n" "waiting: CI ${ci/none/has not reported} on ${head:0:8}"
+            break
+        fi
+
+        # Field names as the forge's /swagger.v1.json gives them (Gitea 28.1).
+        title=$(jq -r '"\(.title) (#\(.number))"' <<<"$pr")
+        payload=$(jq -cn --arg t "$title" --arg m "$message" --arg h "$head" \
+            '{do: "squash", merge_title_field: $t, merge_message_field: $m, head_commit_id: $h}')
+        call POST "/repos/$repo/pulls/$n/merge" "$payload" || die 2 "$GITEA_URL unreachable"
+        case $CODE in
+            2??) say "#$n" "merged (squash of ${head:0:8}): $title" ;;
+            409) say "#$n" "not merged: $(reason) (the branch moved, or now conflicts); the next run rechecks it" ;;
+            *) say "#$n" "Gitea refused the merge: HTTP $CODE $(reason)"; STATUS=1 ;;
+        esac
+        break
+    done
+
+    # What the run stopped before reaching: queued behind the PR above.
+    rest=$(printf '%s\n' $queue | awk -v n="$n" 'f { printf "#%s ", $1 } $1 == n { f = 1 }')
+    [ -z "$rest" ] || say "" "not looked at this run: ${rest% }"
+}
+
+[ -n "$GITEA_URL" ] && [ -s "$GITEA_MERGE_TOKEN_FILE" ] && [ -n "$GITEA_MERGE_REPOS" ] \
+    || die 3 "set GITEA_URL, GITEA_MERGE_TOKEN_FILE and GITEA_MERGE_REPOS in $CONFIG_FILE"
+
+# Runs from several sessions take turns: two runs deciding at once could
+# each merge a PR that was up to date only before the other's merge.
+exec 9>>"$LOCK_FILE"
+flock -w 300 9 || die 2 "another gitea-merge run held the lock for 5 minutes"
+
+get /user
+ME=$(jq -r .login <<<"$BODY")
+for repo in $GITEA_MERGE_REPOS; do
+    converge "$repo"
+done
+exit "$STATUS"
