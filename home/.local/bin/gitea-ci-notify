@@ -5,7 +5,9 @@
 # carrying <!-- gitea-ci-notify sha=<head> --> is the dedupe record.
 #
 # A PR is checked when ALL of these hold (same PR rules as gitea-merge):
-#   - not WIP: Gitea's draft flag is off and the title has no WIP prefix
+#   - not WIP: Gitea's draft flag is off and the title has no WIP prefix.
+#     A WIP PR's first CI pass is its creating agent's to watch; notices cover
+#     failures after hand-off, such as gitea-merge's update from main
 #   - based on the repo's default branch
 #   - opened by the write token's own user (GET /user)
 #
