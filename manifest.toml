@@ -28,6 +28,10 @@ path = ".config/hypr/input.lua"
 note = "Keyboard: us layout, caps as compose, both-shift cancels capslock"
 
 [[config]]
+path = ".config/hypr/autostart.lua"
+note = "Login autostart: bromodachi (systemd --user) and herdr-app, whose core resumes kept panes and agents at login"
+
+[[config]]
 path = ".config/hypr/bindings.lua"
 note = "Personal keybindings: bromodachi, SUPER+SHIFT+T task quick-capture"
 
@@ -129,7 +133,15 @@ note = "Symlink to .local/bin/agent-statusline; wired up via statusLine in setti
 
 [[config]]
 path = ".claude/settings.json"
-note = "Claude Code settings: statusLine, model, fullscreen TUI, herdr SessionStart hook (the hook script at .claude/hooks/herdr-agent-state.sh is herdr-managed: `herdr integration install claude`); Claude Code itself edits this at runtime"
+note = "Claude Code settings: statusLine, model, fullscreen TUI, herdr SessionStart hook (the hook script at .claude/hooks/herdr-agent-state.sh is herdr-managed: `herdr integration install claude`), agent-resume SessionStart hook; Claude Code itself edits this at runtime"
+
+[[config]]
+path = ".local/bin/agent-resume"
+note = "Hook for Claude Code and Antigravity CLI: reports `claude --resume <id>` / `agy --conversation <id>` to herdr-core over OSC 7577, so a herdr-app pane lost to a reboot, core crash or logout comes back on its conversation. Carries Omarchy's account pin (OMARCHY_AGENT_CLAUDE_HOME / CLAUDE_CONFIG_DIR). No flags carried: --model, --dangerously-skip-permissions etc. come back as defaults"
+
+[[config]]
+path = ".gemini/config/hooks.json"
+note = "Antigravity CLI user hooks (the only global hooks file agy loads; hooks in antigravity-cli/settings.json are ignored): agent-resume on SessionStart and PreInvocation"
 
 [[config]]
 path = ".gemini/antigravity-cli/statusline.sh"

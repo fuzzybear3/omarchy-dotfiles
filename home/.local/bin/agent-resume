@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""agent-resume: bring a coding agent back on its conversation when its pane is lost.
+
+herdr-core speaks OSC 7577, the Program Resume Protocol: a program in a kept
+herdr-app pane tells the core how to restart it, and when the pane is lost
+(reboot, core crash, logout) the core runs that instead of a bare shell. Claude
+Code and Antigravity CLI don't speak it, so this reports for them. Two uses:
+
+  agent-resume                 as a hook: Claude Code SessionStart
+                               (~/.claude/settings.json), Antigravity CLI
+                               SessionStart and PreInvocation
+                               (~/.gemini/config/hooks.json). Reads the event on
+                               stdin and reports `agent-resume claude --resume
+                               <session>` or `agent-resume agy --conversation
+                               <id>` for the agent, in the conversation's folder.
+  agent-resume <command...>    as the command a lost pane comes back with:
+                               reports itself again, then becomes <command>. agy
+                               fires hooks only once prompted, so without this a
+                               resumed but untouched pane would not survive the
+                               next loss.
+
+A normal exit needs nothing: the core drops the record when the agent's pid
+ends. The hook prints nothing and always exits 0. It does nothing outside a
+terminal that hands out OSC7577_TOKEN, for subagents, and for agents that don't
+own a terminal (print mode, piped stdin). The token is left in the environment
+on purpose: the agent's hooks need it to report a new conversation.
+"""
+import base64
+import hashlib
+import json
+import os
+import sys
+import time
+
+SELF = os.path.abspath(sys.argv[0])
+# Names the agent process runs under, by which hook payload it sent.
+CLAUDE = {"claude"}
+AGY = {"agy", "antigravity"}
+# Omarchy's account pins: `claude` resolves through omarchy-agent-account-exec,
+# which keeps a pinned account (an empty pin is the implicit Main account).
+ACCOUNT_VARS = ("CLAUDE_CONFIG_DIR", "OMARCHY_AGENT_CLAUDE_HOME")
+
+
+def report(token, pid, tty, command, cwd):
+    """Write a signed OSC 7577 report naming `agent-resume <command>`."""
+    b64 = lambda s: base64.b64encode(s.encode()).decode()
+    argv = ",".join(map(b64, [SELF, *command]))
+    body = f"pid={pid}:time={int(time.time())}:argv={argv}"
+    if os.path.isabs(cwd or ""):
+        body += f":cwd={b64(cwd)}"
+    mac = hashlib.sha256(f"{body}:{token}".encode()).hexdigest()
+    with open(tty, "w") as out:
+        out.write(f"\033]7577;{body}:mac={mac}\033\\")
+
+
+def plan(event):
+    """The agent's process names and the command that resumes it, or None."""
+    if event.get("session_id"):  # Claude Code
+        if event.get("agent_id"):  # a subagent's hook, not the session's
+            return None
+        pins = [f"{k}={os.environ[k]}" for k in ACCOUNT_VARS if k in os.environ]
+        command = ["claude", "--resume", event["session_id"]]
+        return CLAUDE, (["env", *pins, *command] if pins else command)
+    if event.get("conversationId"):  # Antigravity CLI
+        return AGY, ["agy", "--conversation", event["conversationId"]]
+    return None
+
+
+def proc(pid, name):
+    with open(f"/proc/{pid}/{name}", "rb") as f:
+        return f.read()
+
+
+def agent_owner(names):
+    """The nearest ancestor running as the agent, and the pty it reads from.
+
+    Hooks run without a controlling terminal, so the report goes to the agent's
+    own pty instead of /dev/tty. None when the agent is not on a pty or runs in
+    print mode.
+    """
+    pid = os.getppid()
+    while pid > 1:
+        stat = proc(pid, "stat").decode()
+        comm = stat[stat.index("(") + 1 : stat.rindex(")")]
+        if comm in names:
+            args = proc(pid, "cmdline").split(b"\0")[1:]
+            if b"-p" in args or b"--print" in args:
+                return None
+            tty = os.readlink(f"/proc/{pid}/fd/0")
+            return (pid, tty) if tty.startswith("/dev/pts/") else None
+        pid = int(stat[stat.rindex(")") + 2 :].split()[1])
+    return None
+
+
+def hook(token):
+    event = json.load(sys.stdin)
+    found = plan(event)
+    owner = found and agent_owner(found[0])
+    if owner:
+        report(token, *owner, found[1], event.get("cwd"))
+
+
+def main():
+    token = os.environ.get("OSC7577_TOKEN")
+    if len(sys.argv) > 1:  # the command a lost pane comes back with
+        if token:
+            try:
+                report(token, os.getpid(), "/dev/tty", sys.argv[1:], os.getcwd())
+            except OSError:
+                pass
+        os.execvp(sys.argv[1], sys.argv[1:])  # same pid: the record stays live
+    if token:
+        try:
+            hook(token)
+        except Exception:  # never get in the agent's way
+            pass
+
+
+if __name__ == "__main__":
+    main()

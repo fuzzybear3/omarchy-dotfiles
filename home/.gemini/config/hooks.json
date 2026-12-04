@@ -1,0 +1,18 @@
+{
+  "agent-resume": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/home/steveng/.local/bin/agent-resume",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/home/steveng/.local/bin/agent-resume",
+        "timeout": 5
+      }
+    ]
+  }
+}
