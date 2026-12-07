@@ -25,7 +25,6 @@ lazydocker
 lib32-vulkan-radeon
 libiio
 librecad
-linux
 llvm
 obs-studio
 owe-lockfeed

@@ -211,6 +211,7 @@ ignore = [
   "amd-ucode",        # CPU microcode, hardware-dependent
   "efibootmgr",       # bootloader plumbing
   "mkinitcpio",       # initramfs plumbing
+  "linux",            # stock Arch kernel, left from before 4.6; Omarchy boots linux-omarchy
   "sudo",             # base system
   "omarchy",          # the distro itself
   "omarchy-keyring",
