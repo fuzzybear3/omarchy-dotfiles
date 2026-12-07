@@ -7,9 +7,11 @@ onboarding = false
 name = "terminal"
 
 [theme.custom]
-# The active tab is drawn as panel_bg text on an accent background, so panel_bg
-# has to be dark for it to read - same colors as status-left's "#[fg=black,bg=blue]"
-panel_bg = "black"
+# The tab bar shows the terminal's own background, so it turns glassy with it
+# (Omarchy 4.6's default). surface_dim keeps the active tab's text dark on its
+# accent background - same colors as status-left's "#[fg=black,bg=blue]"
+panel_bg = "reset"
+surface_dim = "black"
 
 [terminal]
 # Matches -c "#{pane_current_path}" on every split, window, and session
@@ -107,3 +109,7 @@ window_title = "{hostname}: {workspace}"
 # second row shows that rather than the agent kind, which is "claude" everywhere.
 [ui.sidebar.agents.rows_by_agent]
 claude = [["state_icon", "workspace", "tab"], ["terminal_title_stripped"]]
+
+# pacman updates herdr (Omarchy 4.6 turns this off, but skips a linked config)
+[update]
+version_check = false

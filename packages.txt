@@ -4,22 +4,46 @@
 # it and delete its line here.
 
 # --- official repos (pacman) ---
-fcitx5-mozc
+antigravity
+bind
+blender
+bottom
+caligula
+clang
+claude-desktop
+cloudflared
+dnsmasq
 firefox
 freecad
+herdr-app
+htop
+kdenlive
 kicad
 kicad-library
 kicad-library-3d
+lazydocker
+lib32-vulkan-radeon
+libiio
+librecad
+linux
+llvm
+obs-studio
+owe-lockfeed
 python-psycopg2
 python-pymupdf
 python-pytest
+spotify
+steam
 stow
 tailscale
+visual-studio-code-bin
 voxtype-bin
+xournalpp
 
 # --- AUR (yay) ---
 bambustudio-appimage
-hyprmoncfg
+cnrdrvcups-lb
+solidcraft-bin
 teams-for-linux
 zoom
 zsa-keymapp-bin

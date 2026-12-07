@@ -1,34 +1,40 @@
 {
-  "version": 1,
-  "idle": {
-    "screensaver": 150,
-    "lock": 300
-  },
   "bar": {
-    "position": "top",
-    "transparent": true,
-    "centerAnchor": "omarchy.clock",
+    "background": "none",
     "layout": {
-      "left": [
-        {
-          "id": "omarchy.menu"
-        },
-        {
-          "id": "omarchy.workspaces"
-        }
-      ],
       "center": [
         {
-          "id": "omarchy.indicators"
-        },
-        {
-          "id": "omarchy.keyboard-layout"
-        },
-        {
-          "id": "omarchy.clock",
           "format": "dddd HH:mm",
           "formatAlt": "d MMMM 'W'ww yyyy",
+          "id": "omarchy.clock",
           "verticalFormat": "HH\n—\nmm"
+        }
+      ],
+      "centerBegin": [
+        {
+          "id": "omarchy.indicators"
+        }
+      ],
+      "centerEnd": [
+        {
+          "cities": [
+            {
+              "name": "Japan",
+              "zone": "Japan"
+            },
+            {
+              "name": "Los Angeles",
+              "zone": "America/Los_Angeles"
+            },
+            {
+              "lat": 22.76843,
+              "lon": -102.58141,
+              "name": "Zacatecas City",
+              "region": "Zacatecas, MX",
+              "zone": "America/Mexico_City"
+            }
+          ],
+          "id": "omarchy.elsewhen"
         },
         {
           "id": "omarchy.weather"
@@ -49,16 +55,26 @@
           "id": "omarchy.system-update"
         }
       ],
+      "left": [
+        {
+          "id": "omarchy.menu"
+        },
+        {
+          "id": "io.github.ehlxr.advanced-workspaces",
+          "maxWorkspaceId": 70,
+          "localWorkspaceNumbers": true
+        }
+      ],
       "right": [
         {
           "id": "omarchy.tray"
         },
         {
-          "id": "harshith.system-monitor",
-          "barMode": "Adaptive"
+          "id": "omarchy.keyboard-layout"
         },
         {
-          "id": "crmne.hyprmoncfg"
+          "barMode": "Both",
+          "id": "harshith.system-monitor"
         },
         {
           "id": "omarchy.tailscale"
@@ -81,8 +97,22 @@
         {
           "id": "omarchy.power"
         }
-      ]
-    }
+      ],
+      "tray": []
+    },
+    "position": "top"
   },
-  "plugins": []
+  "idle": {
+    "lock": 300,
+    "screensaver": 150
+  },
+  "plugins": [
+    {
+      "id": "io.voxtype.settings"
+    },
+    {
+      "id": "steveng.span-background"
+    }
+  ],
+  "version": 1
 }

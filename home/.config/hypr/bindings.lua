@@ -35,5 +35,10 @@ o.bind("SUPER + ALT + B", "Japanese buddy (next character)", "/home/steveng/lab/
 -- Personal tasks board (steveng.tasks overlay; server-systems apps/tasks):
 -- folders, drag-and-drop filing, and a capture row. The floating-terminal
 -- capture it replaces is still `omarchy-tasks capture` from any shell.
--- SUPER+T is Omarchy's float toggle, so the T goes behind SHIFT.
-o.bind("SUPER + SHIFT + T", "Tasks board", "omarchy-shell shell toggle steveng.tasks")
+-- SUPER+T is Omarchy's float toggle, so the T goes behind SHIFT. Omarchy 4.6
+-- put Activity (btop) on SUPER+SHIFT+T; rebind keeps the board here alone
+-- (Activity Monitor is still in the app launcher).
+o.rebind("SUPER + SHIFT + T", "Tasks board", "omarchy-shell shell toggle steveng.tasks")
+
+-- NMC portal as a web app.
+o.bind("SUPER + N", "NMC", { webapp = "https://nmc.internal" })

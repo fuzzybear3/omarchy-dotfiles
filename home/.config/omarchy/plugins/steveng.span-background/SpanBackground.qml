@@ -92,7 +92,7 @@ Item {
       screen: modelData
       // Mapped while a span wallpaper is current, so the window has a size to
       // decode for, and until it has faded out after one.
-      visible: !remapGuard.remapping && (root.path !== "" || content.opacity > 0)
+      visible: root.path !== "" || content.opacity > 0
       anchors { top: true; bottom: true; left: true; right: true }
       color: "transparent"
       mask: Region {}
@@ -104,11 +104,6 @@ Item {
       WlrLayershell.layer: WlrLayer.Bottom
       WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
       exclusionMode: ExclusionMode.Ignore
-
-      ScreenMoveRemap {
-        id: remapGuard
-        window: panel
-      }
 
       // How many screens sit left of this one (or above it at the same x).
       readonly property int slot: {

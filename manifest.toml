@@ -21,7 +21,7 @@ exclude = [".config/nvim/lua/plugins/theme.lua"]
 
 [[config]]
 path = ".config/hypr/monitors.lua"
-note = "Display layout: external ASUS VA249QGS positioned left of the laptop panel"
+note = "Monitor fallbacks only (laptop at origin, HDMI to its left) plus scale 1 / GDK_SCALE 1. Arrangement, mode and scale are saved per physical monitor by Omarchy's Display panel in ~/.local/state/omarchy/monitors/settings (machine state, NOT managed), and win over these rules"
 
 [[config]]
 path = ".config/hypr/input.lua"
@@ -33,7 +33,7 @@ note = "Login autostart: bromodachi (systemd --user) and herdr-app, whose core r
 
 [[config]]
 path = ".config/hypr/bindings.lua"
-note = "Personal keybindings: bromodachi, SUPER+SHIFT+T task quick-capture"
+note = "Personal keybindings: bromodachi, SUPER+SHIFT+T tasks board (rebinds Omarchy 4.6's Activity), SUPER+N NMC web app"
 
 [[config]]
 path = ".local/bin/omarchy-tasks"
@@ -105,11 +105,11 @@ note = "Gitea tracker plugin: Service.qml polls once per shell (kind service, th
 
 [[config]]
 path = ".config/omarchy/shell.json"
-note = "Bar layout: keyboard-layout widget moved ahead of clock/weather"
+note = "Shell: bar layout (advanced-workspaces, elsewhen cities, system monitor, agents and Display widgets), idle timers, enabled add-on plugins. Omarchy migrations and the bar's own settings write through the link"
 
 [[config]]
 path = ".config/omarchy/shell.toml"
-note = "Bar font base-size 10"
+note = "Bar font base-size"
 
 [[config]]
 path = ".config/alacritty/alacritty.toml"
@@ -125,7 +125,7 @@ note = "Font size 9 -> 8"
 
 [[config]]
 path = ".config/herdr/config.toml"
-note = "Agent multiplexer, configured to mirror the old tmux setup (ctrl+space prefix); agent sidebar rows show each Claude session title. File only — the rest of .config/herdr is sockets, logs and session state"
+note = "herdr TUI, configured to mirror the old tmux setup (ctrl+space prefix); agent sidebar rows show each Claude session title; tab bar follows the terminal background and pacman owns updates (both Omarchy 4.6 defaults, which its migrations skip for a linked config). File only — the rest of .config/herdr is sockets, logs and session state"
 
 [[config]]
 path = ".config/nvim"
@@ -133,7 +133,7 @@ note = "LazyVim starter + personal plugins; lazy-lock.json pins plugin versions"
 
 [[config]]
 path = ".config/mise/config.toml"
-note = "Toolchain versions: claude, codex, gh, node"
+note = "User toolchain: node. claude, codex, agy and gh are pacman packages since Omarchy 4.6"
 
 [[config]]
 path = ".config/environment.d/omarchy-firefox-wayland.conf"
@@ -145,7 +145,7 @@ note = "Japanese input: Mozc alongside keyboard-us; Ctrl+Space toggles"
 
 [[config]]
 path = ".config/chromium-flags.conf"
-note = "Omarchy defaults + --enable-wayland-ime so fcitx5 works in Chromium/Electron"
+note = "Omarchy defaults (incl. 4.6 hardware video features) + --enable-wayland-ime so fcitx5 works in Chromium/Electron"
 
 [[config]]
 path = ".local/bin/agent-statusline"
